@@ -14,7 +14,7 @@ proxy.txt
 .env
 
 # private local data (invoice scans)
-assets/*
+pdf/*
 
 # local caches / OS junk
 .DS_Store

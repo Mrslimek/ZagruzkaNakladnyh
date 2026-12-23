@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Watcher: PDFs in assets/ -> OCR (OpenRouter) -> JSON -> XLSX -> trusted folder.
+"""Watcher: PDFs in pdf/ -> OCR (OpenRouter) -> JSON -> XLSX -> trusted folder.
 
 Polls the inbox folder, waits until a PDF stops changing (copy finished),
 recognizes new invoices via document_parsing.py, builds canonical
@@ -66,10 +66,10 @@ def save_state(state):
 
 def default_trusted_dir():
     desktop = Path.home() / "Desktop"
-    for cand in sorted(desktop.glob("*/Assets/zagruzka_nakladnoy")):
+    for cand in sorted(desktop.glob("*/xlsx/zagruzka_nakladnoy")):
         if cand.is_dir():
             return cand
-    return ROOT / "trusted_xlsx"
+    return ROOT / "xlsx" / "zagruzka_nakladnoy"
 
 
 def run_step(args, label):
@@ -94,7 +94,9 @@ def process_pdf(pdf: Path, trusted_dir: Path, model: str, state: dict, failed: s
     xlsx = results_dir / f"{number}.xlsx"
     trusted_xlsx = trusted_dir / f"{number}.xlsx"
 
-    already = state.get(name, {}).get("key") == key and trusted_xlsx.exists()
+    # State is the source of truth: once processed, never re-copy the XLSX
+    # even if the user renamed/moved it in the trusted folder (e.g. +prefix).
+    already = state.get(name, {}).get("key") == key
     if already:
         return
 
@@ -137,6 +139,9 @@ def scan_once(inbox: Path, trusted_dir: Path, model: str, state: dict, failed: s
                   if not p.name.startswith(("~$", ".")))
     for pdf in pdfs:
         number = pdf.stem.split("_")[0]
+        cur_key = f"{pdf.name}|{pdf.stat().st_size}|{int(pdf.stat().st_mtime)}"
+        if state.get(pdf.name, {}).get("key") == cur_key:
+            continue
         results_dir = ROOT / "results"
         done_everything = (results_dir / f"{number}.result.json").exists() \
             and (results_dir / f"{number}.xlsx").exists() \
@@ -157,8 +162,8 @@ def scan_once(inbox: Path, trusted_dir: Path, model: str, state: dict, failed: s
 
 def main():
     ap = argparse.ArgumentParser(description="Watcher PDF -> XLSX -> trusted folder")
-    ap.add_argument("--inbox", default=str(ROOT / "assets"), help="folder with incoming PDFs")
-    ap.add_argument("--trusted-dir", default=None, help="where to put ready XLSX (default: Desktop\\*\\Assets\\zagruzka_nakladnoy)")
+    ap.add_argument("--inbox", default=str(ROOT / "pdf"), help="folder with incoming PDFs")
+    ap.add_argument("--xlsx-dir", "--trusted-dir", dest="trusted_dir", default=None, help="where to put ready XLSX (default: Desktop\\*\\xlsx\\zagruzka_nakladnoy)")
     ap.add_argument("--model", default="meta/muse-ember-1.1")
     ap.add_argument("--interval", type=int, default=5, help="polling interval, seconds")
     ap.add_argument("--once", action="store_true", help="single scan and exit")

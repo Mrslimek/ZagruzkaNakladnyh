@@ -58,6 +58,46 @@ def receiver_constants():
         return {unp: (name, address)}
     return {}
 
+# OCR unit abbreviations -> canonical names in the 1C units catalog (ЕдиницыИзмерений).
+# Values must match catalog names exactly as stored (prefix search in 1C);
+# verified against the ЕдиницыИзмерений catalog (SC116) of the base.
+# Anything not in the map stays empty in the XLSX (and is reported as a warning).
+UNIT_MAP = {
+    "шт": "Штука", "штука": "Штука", "штук": "Штука",
+    "м": "Метр", "метр": "Метр", "метра": "Метр",
+    "мм": "Миллиметр", "миллиметр": "Миллиметр",
+    "см": "См", "сантиметр": "См",
+    "км": "Км", "километр": "Км",
+    "пог.м": "Пог.м.", "п.м": "Пог.м.", "мп": "Пог.м.",
+    "погонный метр": "Пог.м.", "погонные метры": "Пог.м.",
+    "м2": "кв.метр", "кв.м": "кв.метр", "квм": "кв.метр", "квадратный метр": "кв.метр",
+    "м3": "м3", "куб.м": "м3", "кубический метр": "м3",
+    "л": "Литр; кубический дециметр", "литр": "Литр; кубический дециметр", "литра": "Литр; кубический дециметр", "литров": "Литр; кубический дециметр",
+    "кг": "Килограмм", "килограмм": "Килограмм",
+    "г": "Грамм", "грамм": "Грамм",
+    "т": "Тонна; метрическая тонна", "тонна": "Тонна; метрическая тонна",
+    "лист": "Лист", "листа": "Лист", "листов": "Лист",
+    "пар": "Пара (2 шт.)", "пара": "Пара (2 шт.)",
+    "упак": "Упаковка", "упаковка": "Упаковка", "упаковки": "Упаковка",
+    "рул": "Рулон", "рулон": "Рулон", "рулона": "Рулон",
+    "компл": "Компл", "комплект": "Компл",
+    "кор": "Коробка", "коробка": "Коробка", "коробки": "Коробка",
+    "ящ": "Ящик", "ящик": "Ящик", "ящика": "Ящик",
+    "флакон": "Флакон", "бутылка": "Бутылка", "банка": "Банка",
+}
+
+
+def normalize_unit(raw):
+    if raw is None:
+        return None
+    s = str(raw).strip().lower().replace("²", "2").replace("³", "3").replace("ё", "е")
+    s = s.replace(". ", ".").strip().rstrip(".")
+    s = " ".join(s.split())
+    if not s:
+        return None
+    return UNIT_MAP.get(s)
+
+
 MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня",
               "июля", "августа", "сентября", "октября", "ноября", "декабря"]
 
@@ -262,8 +302,11 @@ def main():
         qty, price = it.get("quantity"), it.get("price")
         rate = it.get("vat_rate_percent")
         ws.cell(row=r, column=1).value = it.get("name")
-        unit = (it.get("unit") or "").strip().rstrip(".")
+        raw_unit = it.get("unit")
+        unit = normalize_unit(raw_unit)
         ws.cell(row=r, column=2).value = unit or None
+        if raw_unit and not unit:
+            warn(f"строка {i + 1} B", f"единица не распознана: {str(raw_unit).strip()!r} (оставлена пустой)")
         c_qty = ws.cell(row=r, column=3)
         c_price = ws.cell(row=r, column=4)
         c_qty.value = qty

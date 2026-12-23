@@ -33,6 +33,7 @@ if (Test-Path -LiteralPath (Join-Path $Root ".git")) {
 }
 $looksLikeInstall = (Test-Path -LiteralPath (Join-Path $Root "pipeline\watcher.py")) -or
                      (Test-Path -LiteralPath (Join-Path $Root "watcher.py")) -or
+                     (Test-Path -LiteralPath (Join-Path $Root "xlsx\zagruzka_nakladnoy\zagruzka_nakladnoy.ert")) -or
                      (Test-Path -LiteralPath (Join-Path $Root "trusted\zagruzka_nakladnoy\zagruzka_nakladnoy.ert"))
 if ((Test-Path -LiteralPath $Root) -and -not $looksLikeInstall) {
   Write-Host "Refusing to delete: $Root does not look like a ZagruzkaNakladnoy installation (no pipeline\watcher.py)."

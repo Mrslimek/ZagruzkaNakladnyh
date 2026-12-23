@@ -73,5 +73,5 @@ $installerArgs = @("-NoProfile","-ExecutionPolicy","Bypass","-File",$installer,"
 if (-not [string]::IsNullOrWhiteSpace($ProxyUrl)) { $installerArgs += @("-ProxyUrl",$ProxyUrl) }
 & powershell @installerArgs
 if ($LASTEXITCODE -ne 0) { throw "installer failed with exit code $LASTEXITCODE" }
-Step "Done. PDFs go to: $(Join-Path $Dest 'assets')"
-Step "Ready XLSX + 1C processing (.ert): $(Join-Path $Dest 'trusted\zagruzka_nakladnoy')"
+Step "Done. PDFs go to: $(Join-Path $Dest 'pdf')"
+Step "Ready XLSX + 1C processing (.ert): $(Join-Path $Dest 'xlsx\zagruzka_nakladnoy')"

@@ -32,21 +32,21 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
   Write-Host "Selected installation folder: $Root"
 }
 # Source layout detection:
-# - package/zip layout: <source>\pipeline\watcher.py + <source>\trusted\...
+# - package/zip layout: <source>\pipeline\watcher.py + <source>\xlsx\...
 # - git repo layout:    <source>\watcher.py + <source>\1c\... (installer\install.ps1)
 $SourceRoot = Split-Path -Parent $Pkg
 $PipelineSource = $null
 if (Test-Path -LiteralPath (Join-Path $SourceRoot "pipeline\watcher.py")) { $PipelineSource = Join-Path $SourceRoot "pipeline" }
 elseif (Test-Path -LiteralPath (Join-Path $SourceRoot "watcher.py")) { $PipelineSource = $SourceRoot }
 $TrustedSource = $null
-if (Test-Path -LiteralPath (Join-Path $SourceRoot "trusted\zagruzka_nakladnoy")) { $TrustedSource = Join-Path $SourceRoot "trusted\zagruzka_nakladnoy" }
+if (Test-Path -LiteralPath (Join-Path $SourceRoot "xlsx\zagruzka_nakladnoy")) { $TrustedSource = Join-Path $SourceRoot "xlsx\zagruzka_nakladnoy" }
 elseif (Test-Path -LiteralPath (Join-Path $SourceRoot "1c\zagruzka_nakladnoy.ert")) { $TrustedSource = Join-Path $SourceRoot "1c" }
 if (-not $PipelineSource) { throw "Cannot find pipeline sources (watcher.py) relative to $Pkg" }
 
 $InPlace = ($PipelineSource -eq $Root)
 if ($InPlace) { $Pipeline = $Root } else { $Pipeline = Join-Path $Root "pipeline" }
-$Assets = Join-Path $Root "assets"
-$Trusted = Join-Path $Root "trusted\zagruzka_nakladnoy"
+$PdfInbox = Join-Path $Root "pdf"
+$Trusted = Join-Path $Root "xlsx\zagruzka_nakladnoy"
 Write-Host "=== ZagruzkaNakladnoy installer ==="
 Write-Host "Root: $Root"
 Write-Host "Pipeline source: $PipelineSource (in-place: $InPlace)"
@@ -56,12 +56,12 @@ if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { $ProxyUrl = $env:PROXY_URL }
 if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { $ProxyUrl = Read-EnvValue (Join-Path $PipelineSource ".env") "PROXY_URL" }
 Write-Host "Proxy for OpenRouter: $(if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { '<none, direct>' } else { $ProxyUrl })"
 
-foreach ($d in @($Pipeline, $Assets, $Trusted, (Join-Path $Pipeline "results"))) {
+foreach ($d in @($Pipeline, $PdfInbox, $Trusted, (Join-Path $Pipeline "results"))) {
   New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
 if (-not $InPlace) {
   Get-ChildItem -LiteralPath $PipelineSource -Force |
-    Where-Object { $_.Name -notin @(".venv","results","assets","__pycache__","watcher_state.json","watcher.log","proxy.txt",".env") } |
+    Where-Object { $_.Name -notin @(".venv","results","assets","pdf","__pycache__","watcher_state.json","watcher.log","proxy.txt",".env") } |
     ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $Pipeline -Recurse -Force }
 }
 if ($TrustedSource -and ((Join-Path $TrustedSource "zagruzka_nakladnoy.ert") -ne (Join-Path $Trusted "zagruzka_nakladnoy.ert"))) {
@@ -124,7 +124,7 @@ if (-not [string]::IsNullOrWhiteSpace($ProxyUrl)) {
 
 $pythonw = Join-Path $Pipeline ".venv\Scripts\pythonw.exe"
 if (-not (Test-Path -LiteralPath $pythonw)) { throw "pythonw.exe not found after uv sync: $pythonw" }
-$action = New-ScheduledTaskAction -Execute $pythonw -Argument "watcher.py --inbox `"$Assets`" --trusted-dir `"$Trusted`"" -WorkingDirectory $Pipeline
+$action = New-ScheduledTaskAction -Execute $pythonw -Argument "watcher.py --inbox `"$PdfInbox`" --xlsx-dir `"$Trusted`"" -WorkingDirectory $Pipeline
 $trigger = New-ScheduledTaskTrigger -AtLogon -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName "ZagruzkaNakladnoyWatcher" -Action $action -Trigger $trigger -Settings $settings -Description "Watcher: PDF invoices -> OCR -> canonical XLSX to trusted folder" -Force | Out-Null
@@ -133,7 +133,7 @@ Start-Sleep -Seconds 5
 $task = Get-ScheduledTask -TaskName "ZagruzkaNakladnoyWatcher"
 Write-Host "Task state: $($task.State)"
 Write-Host "=== DONE ==="
-Write-Host "PDF inbox: $Assets"
+Write-Host "PDF inbox: $PdfInbox"
 Write-Host "Ready XLSX + 1C processing: $Trusted"
 Write-Host "Open there: zagruzka_nakladnoy.ert via 1C File > Open"
 Write-Host "Log: $Pipeline\watcher.log"
