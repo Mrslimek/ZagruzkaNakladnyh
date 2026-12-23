@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.pyc
+
+# generated pipeline outputs
+/results/
+*.result.json
+*.result.meta.json
+*.error.txt
+*.raw.txt
+watcher_state.json
+watcher.log
+proxy.txt
+.env
+
+# private local data (invoice scans)
+assets/*
+
+# local caches / OS junk
+.DS_Store
+Thumbs.db
