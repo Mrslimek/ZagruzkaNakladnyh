@@ -83,6 +83,143 @@ def run_step(args, label):
     return True
 
 
+_PAGE_COUNT_CACHE = {}
+
+
+def pdf_page_count(pdf: Path):
+    try:
+        st = pdf.stat()
+        cache_key = (str(pdf), st.st_size, int(st.st_mtime))
+    except OSError:
+        return 1
+    if cache_key in _PAGE_COUNT_CACHE:
+        return _PAGE_COUNT_CACHE[cache_key]
+    count = 1
+    if pdf.suffix.lower() == ".pdf":
+        try:
+            import pymupdf as fitz
+            with fitz.open(pdf) as doc:
+                count = doc.page_count or 1
+        except Exception as e:
+            log(f"WARN cannot count pages of {pdf.name} ({e!r}), assuming 1 page")
+            count = 1
+    _PAGE_COUNT_CACHE[cache_key] = count
+    return count
+
+
+def ensure_xlsx(number, trusted_dir: Path):
+    results_dir = ROOT / "results"
+    result_json = results_dir / f"{number}.result.json"
+    xlsx = results_dir / f"{number}.xlsx"
+    trusted_xlsx = trusted_dir / f"{number}.xlsx"
+    if not result_json.exists():
+        return False
+    if not xlsx.exists():
+        if not run_step([sys.executable, "json_to_xlsx.py", str(result_json)], f"XLSX {number}"):
+            return False
+    trusted_dir.mkdir(parents=True, exist_ok=True)
+    if (not trusted_xlsx.exists()) or trusted_xlsx.stat().st_mtime < xlsx.stat().st_mtime:
+        shutil.copy2(xlsx, trusted_xlsx)
+        log(f"COPIED {number}.xlsx -> {trusted_xlsx}")
+    return True
+
+
+def _save_partial_state(state, name, key, pages_map, numbers):
+    state[name] = {"key": key + "#partial", "numbers": numbers, "pages": pages_map,
+                   "done_at": datetime.now().isoformat(timespec="seconds")}
+    save_state(state)
+
+
+def process_multipage(pdf: Path, trusted_dir: Path, model: str, state: dict, failed: set, pages_count: int):
+    name = pdf.name
+    key = f"{name}|{pdf.stat().st_size}|{int(pdf.stat().st_mtime)}"
+    results_dir = ROOT / "results"
+    results_dir.mkdir(parents=True, exist_ok=True)
+    entry = state.get(name, {})
+    pages_map = dict(entry.get("pages", {})) if entry.get("key") in (key, key + "#partial") else {}
+    numbers = list(entry.get("numbers", [])) if entry.get("key") in (key, key + "#partial") else []
+    log(f"MULTIPAGE {name}: {pages_count} pages")
+    tmp_dir = results_dir / "_split_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    for idx in range(1, pages_count + 1):
+        page_key = f"{key}#p{idx}"
+        if page_key in failed:
+            continue
+        known = pages_map.get(str(idx))
+        if known is not None:
+            if known:
+                if known not in numbers:
+                    numbers.append(known)
+                if not ensure_xlsx(known, trusted_dir):
+                    failed.add(page_key)
+            continue
+        jpg = tmp_dir / f"{pdf.stem}_p{idx}.jpg"
+        split_json = results_dir / f"_split_{pdf.stem}_p{idx}.result.json"
+        try:
+            import pymupdf as fitz
+            zoom = 200 / 72
+            with fitz.open(pdf) as doc:
+                pix = doc[idx - 1].get_pixmap(matrix=fitz.Matrix(zoom, zoom))
+            jpg.write_bytes(pix.tobytes("jpeg"))
+        except Exception as e:
+            log(f"RENDER {name} p{idx} FAILED: {e!r}")
+            failed.add(page_key)
+            continue
+        ok = run_step(
+            [sys.executable, "document_parsing.py", str(jpg),
+             "--model", model, "--reasoning-effort", "low", "--max-tokens", "8192",
+             "--out", str(split_json)],
+            f"OCR {name} p{idx}")
+        try:
+            jpg.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if not ok:
+            failed.add(page_key)
+            continue
+        try:
+            data = json.loads(split_json.read_text(encoding="utf-8"))
+        except Exception as e:
+            log(f"PAGE JSON {name} p{idx} unreadable: {e!r}")
+            failed.add(page_key)
+            continue
+        num = str(data.get("number") or "").strip()
+        if not num or not data.get("items"):
+            log(f"SKIP page {idx} of {name}: no invoice number/items recognized")
+            pages_map[str(idx)] = ""
+            _save_partial_state(state, name, key, pages_map, numbers)
+            try:
+                split_json.unlink(missing_ok=True)
+            except OSError:
+                pass
+            continue
+        target = num
+        if (results_dir / f"{target}.result.json").exists() and target not in numbers:
+            target = f"{num}_p{idx}"
+            log(f"WARN duplicate invoice number {num} in {name} p{idx}, saving as {target}")
+        meta_src = Path(str(split_json)[:-len(".json")] + ".meta.json")
+        shutil.move(str(split_json), str(results_dir / f"{target}.result.json"))
+        if meta_src.exists():
+            shutil.move(str(meta_src), str(results_dir / f"{target}.result.meta.json"))
+        pages_map[str(idx)] = target
+        numbers.append(target)
+        _save_partial_state(state, name, key, pages_map, numbers)
+        if not ensure_xlsx(target, trusted_dir):
+            failed.add(page_key)
+    try:
+        tmp_dir.rmdir()
+    except OSError:
+        pass
+    if len(pages_map) >= pages_count:
+        state[name] = {"key": key, "numbers": numbers, "pages": pages_map,
+                       "xlsx_dir": str(trusted_dir),
+                       "done_at": datetime.now().isoformat(timespec="seconds")}
+        save_state(state)
+        log(f"DONE MULTIPAGE {name}: {', '.join(numbers) if numbers else 'no invoices recognized'}")
+    else:
+        _save_partial_state(state, name, key, pages_map, numbers)
+
+
 def process_pdf(pdf: Path, trusted_dir: Path, model: str, state: dict, failed: set):
     name = pdf.name
     number = Path(name).stem.split("_")[0]
@@ -100,6 +237,11 @@ def process_pdf(pdf: Path, trusted_dir: Path, model: str, state: dict, failed: s
     if already:
         return
 
+    pages_count = pdf_page_count(pdf)
+    if pages_count > 1:
+        process_multipage(pdf, trusted_dir, model, state, failed, pages_count)
+        return
+
     if not result_json.exists():
         ok = run_step(
             [sys.executable, "document_parsing.py", str(pdf), "--render-pdf",
@@ -108,20 +250,13 @@ def process_pdf(pdf: Path, trusted_dir: Path, model: str, state: dict, failed: s
         if not ok:
             failed.add(key)
             return
-    if not xlsx.exists():
-        ok = run_step([sys.executable, "json_to_xlsx.py", str(result_json)], f"XLSX {number}")
-        if not ok:
-            failed.add(key)
-            return
-    trusted_dir.mkdir(parents=True, exist_ok=True)
-    if (not trusted_xlsx.exists()) or trusted_xlsx.stat().st_mtime < xlsx.stat().st_mtime:
-        shutil.copy2(xlsx, trusted_xlsx)
-        log(f"COPIED {number}.xlsx -> {trusted_xlsx}")
+    if not ensure_xlsx(number, trusted_dir):
+        failed.add(key)
+        return
     state[name] = {"key": key, "number": number, "xlsx": str(trusted_xlsx),
                    "done_at": datetime.now().isoformat(timespec="seconds")}
     save_state(state)
     log(f"DONE {number} ({name})")
-
 
 def file_stable(path: Path, cache: dict):
     try:
@@ -143,7 +278,8 @@ def scan_once(inbox: Path, trusted_dir: Path, model: str, state: dict, failed: s
         if state.get(pdf.name, {}).get("key") == cur_key:
             continue
         results_dir = ROOT / "results"
-        done_everything = (results_dir / f"{number}.result.json").exists() \
+        done_everything = pdf_page_count(pdf) == 1 \
+            and (results_dir / f"{number}.result.json").exists() \
             and (results_dir / f"{number}.xlsx").exists() \
             and (trusted_dir / f"{number}.xlsx").exists()
         if done_everything:

@@ -63,7 +63,7 @@ def receiver_constants():
 # verified against the ЕдиницыИзмерений catalog (SC116) of the base.
 # Anything not in the map stays empty in the XLSX (and is reported as a warning).
 UNIT_MAP = {
-    "шт": "Штука", "штука": "Штука", "штук": "Штука",
+    "шт": "Штука", "штука": "Штука", "штук": "Штука", "100шт": "Сто штук", "100 шт": "Сто штук",
     "м": "Метр", "метр": "Метр", "метра": "Метр",
     "мм": "Миллиметр", "миллиметр": "Миллиметр",
     "см": "См", "сантиметр": "См",
