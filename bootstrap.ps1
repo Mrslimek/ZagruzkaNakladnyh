@@ -15,7 +15,9 @@
 .PARAMETER ZipUrl
   Explicit archive URL. Default: derived from RepoUrl + Branch (codeload).
 .PARAMETER Dest
-  Installation folder. Default: C:\1C\ZagruzkaNakladnoy.
+  Installation folder. Default $null: a folder picker dialog is shown
+  (parent folder; ZagruzkaNakladnoy is created inside it, or select an
+  existing ZagruzkaNakladnoy folder itself).
 .PARAMETER ProxyUrl
   OpenRouter proxy override. Default $null: read from PROXY_URL in .env.
 .PARAMETER EnvFile
@@ -28,7 +30,7 @@ param(
   [string]$RepoUrl = "https://github.com/Mrslimek/ZagruzkaNakladnyh.git",
   [string]$Branch = "main",
   [string]$ZipUrl = $null,
-  [string]$Dest = "C:\1C\ZagruzkaNakladnoy",
+  [string]$Dest = $null,
   [string]$ProxyUrl = $null,
   [string]$EnvFile = $null,
   [switch]$DryRun
@@ -45,7 +47,28 @@ if ([string]::IsNullOrWhiteSpace($ZipUrl)) {
 Step "Method: $Method"
 Step "Repo: $RepoUrl (branch $Branch)"
 if ($Method -eq "Zip") { Step "Archive: $ZipUrl" }
-Step "Destination: $Dest"
+Step "Destination: $(if ([string]::IsNullOrWhiteSpace($Dest)) { '<choose in dialog>' } else { $Dest })"
+
+# Folder choice happens BEFORE downloading anything, so a cancelled dialog
+# changes nothing on disk. DryRun never shows the dialog.
+if ($DryRun) {
+  if ([string]::IsNullOrWhiteSpace($Dest)) { $Dest = "C:\1C\ZagruzkaNakladnoy" }
+} elseif ([string]::IsNullOrWhiteSpace($Dest)) {
+  Add-Type -AssemblyName System.Windows.Forms
+  $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+  $dlg.Description = "Select parent folder for installation. Folder ZagruzkaNakladnoy will be created inside it (or select existing ZagruzkaNakladnoy folder)."
+  $dlg.ShowNewFolderButton = $true
+  $initial = "C:\1C"
+  if (-not (Test-Path -LiteralPath $initial)) { $initial = [Environment]::GetFolderPath("Desktop") }
+  $dlg.SelectedPath = $initial
+  if ($dlg.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
+    Step "Installation cancelled by user."
+    exit 1
+  }
+  $selected = $dlg.SelectedPath
+  if ((Split-Path -Leaf $selected) -eq "ZagruzkaNakladnoy") { $Dest = $selected } else { $Dest = Join-Path $selected "ZagruzkaNakladnoy" }
+  Step "Selected installation folder: $Dest"
+}
 Step "Proxy: $(if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { '<from .env PROXY_URL>' } else { $ProxyUrl })"
 
 $installer = Join-Path $Dest "installer\install.ps1"
