@@ -130,16 +130,25 @@ if ($syncCode -ne 0) { throw "uv sync failed with exit code $syncCode" }
 
 $excelBase = "HKCU:\Software\Microsoft\Office\16.0\Excel\Security\Trusted Locations"
 New-Item -Path $excelBase -Force | Out-Null
-$idx = 0
-while (Test-Path -LiteralPath "$excelBase\Location$idx") { $idx++ }
-$locKey = "$excelBase\Location$idx"
-New-Item -Path $locKey -Force | Out-Null
 $trustedPath = $Trusted
 if (-not $trustedPath.EndsWith("\")) { $trustedPath = $trustedPath + "\" }
-New-ItemProperty -Path $locKey -Name "Path" -Value $trustedPath -PropertyType String -Force | Out-Null
-New-ItemProperty -Path $locKey -Name "AllowSubfolders" -Value 1 -PropertyType DWord -Force | Out-Null
-New-ItemProperty -Path $locKey -Name "Description" -Value "Invoices for 1C loading" -PropertyType String -Force | Out-Null
-Write-Host "Excel trusted location registered: $trustedPath"
+$alreadyTrusted = $false
+Get-ChildItem -LiteralPath $excelBase -ErrorAction SilentlyContinue | ForEach-Object {
+  $existing = (Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue).Path
+  if ($existing -and ($existing.TrimEnd("\") -eq $Trusted.TrimEnd("\"))) { $alreadyTrusted = $true }
+}
+if ($alreadyTrusted) {
+  Write-Host "Excel trusted location already registered: $trustedPath"
+} else {
+  $idx = 0
+  while (Test-Path -LiteralPath "$excelBase\Location$idx") { $idx++ }
+  $locKey = "$excelBase\Location$idx"
+  New-Item -Path $locKey -Force | Out-Null
+  New-ItemProperty -Path $locKey -Name "Path" -Value $trustedPath -PropertyType String -Force | Out-Null
+  New-ItemProperty -Path $locKey -Name "AllowSubfolders" -Value 1 -PropertyType DWord -Force | Out-Null
+  New-ItemProperty -Path $locKey -Name "Description" -Value "Invoices for 1C loading" -PropertyType String -Force | Out-Null
+  Write-Host "Excel trusted location registered: $trustedPath"
+}
 
 # Remember the trusted xlsx folder for the 1C processing: on open it prefills
 # the batch folder field and starts the folder picker there.

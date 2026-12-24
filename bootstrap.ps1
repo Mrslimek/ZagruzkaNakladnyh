@@ -1,22 +1,33 @@
 <#
 .SYNOPSIS
   One-command installer (uv-style):
-    irm https://raw.githubusercontent.com/Mrslimek/ZagruzkaNakladnyh/fixes/bootstrap.ps1 | iex
-  Clones or updates this repository, then runs installer\install.ps1 in-place.
+    irm https://raw.githubusercontent.com/Mrslimek/ZagruzkaNakladnyh/main/bootstrap.ps1 | iex
+  Downloads the repository archive (no git needed), overlays it onto the
+  destination folder (existing .env, pdf\, results\ and xlsx\ are preserved),
+  then runs installer\install.ps1 in-place.
+.PARAMETER Method
+  "Zip" (default): download GitHub archive of the branch. No git required.
+  "Git": clone/pull with git (installs Git on Windows via winget if missing).
 .PARAMETER RepoUrl
-  Git repository URL. Default assumes GitHub account "Mrslimek" — adjust if different.
+  GitHub repository URL (used by both methods; Zip URL is derived from it).
+.PARAMETER Branch
+  Branch to install. Default: main.
+.PARAMETER ZipUrl
+  Explicit archive URL. Default: derived from RepoUrl + Branch (codeload).
 .PARAMETER Dest
-  Installation folder (the clone itself). Default: picked interactively? No — default C:\1C\ZagruzkaNakladnoy.
+  Installation folder. Default: C:\1C\ZagruzkaNakladnoy.
 .PARAMETER ProxyUrl
-  OpenRouter proxy override (e.g. tinyproxy on a Mac over Tailscale).
-  Default $null: value is read from PROXY_URL in the clone's .env (see .env.example).
+  OpenRouter proxy override. Default $null: read from PROXY_URL in .env.
 .PARAMETER EnvFile
   Path to a ready .env file to install. Default $null: installer asks interactively.
 .PARAMETER DryRun
   Print the plan and exit without changing anything.
 #>
 param(
+  [ValidateSet("Zip","Git")][string]$Method = "Zip",
   [string]$RepoUrl = "https://github.com/Mrslimek/ZagruzkaNakladnyh.git",
+  [string]$Branch = "main",
+  [string]$ZipUrl = $null,
   [string]$Dest = "C:\1C\ZagruzkaNakladnoy",
   [string]$ProxyUrl = $null,
   [string]$EnvFile = $null,
@@ -26,40 +37,77 @@ $ErrorActionPreference = "Continue"
 
 function Step($msg) { Write-Host "[bootstrap] $msg" }
 
-Step "Repo: $RepoUrl"
+if ([string]::IsNullOrWhiteSpace($ZipUrl)) {
+  $zipBase = $RepoUrl -replace '^https://github\.com/', 'https://codeload.github.com/' -replace '\.git$', ''
+  $ZipUrl = "$zipBase/zip/refs/heads/$Branch"
+}
+
+Step "Method: $Method"
+Step "Repo: $RepoUrl (branch $Branch)"
+if ($Method -eq "Zip") { Step "Archive: $ZipUrl" }
 Step "Destination: $Dest"
 Step "Proxy: $(if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { '<from .env PROXY_URL>' } else { $ProxyUrl })"
 
-# 1) git: install via winget if missing
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-  Step "git not found, installing Git.Git via winget..."
-  if ($DryRun) { Step "DRY-RUN: winget install --id Git.Git -e" }
-  else {
-    winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements --silent
-    if ($LASTEXITCODE -ne 0) { throw "winget install Git.Git failed with exit code $LASTEXITCODE" }
-  }
-} else {
-  Step "git found: $((Get-Command git).Source)"
-}
-
-# 2) clone or update
-$gitDir = Join-Path $Dest ".git"
 $installer = Join-Path $Dest "installer\install.ps1"
-if (Test-Path -LiteralPath $gitDir) {
-  Step "Existing clone found, updating (git pull --ff-only)..."
-  if ($DryRun) { Step "DRY-RUN: git -C `"$Dest`" pull --ff-only" }
-  else {
-    git -C $Dest pull --ff-only
-    if ($LASTEXITCODE -ne 0) { throw "git pull failed with exit code $LASTEXITCODE" }
+
+if ($Method -eq "Git") {
+  # git: install via winget if missing
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Step "git not found, installing Git.Git via winget..."
+    if ($DryRun) { Step "DRY-RUN: winget install --id Git.Git -e" }
+    else {
+      winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements --silent
+      if ($LASTEXITCODE -ne 0) { throw "winget install Git.Git failed with exit code $LASTEXITCODE" }
+    }
+  } else {
+    Step "git found: $((Get-Command git).Source)"
+  }
+
+  $gitDir = Join-Path $Dest ".git"
+  if (Test-Path -LiteralPath $gitDir) {
+    Step "Existing clone found, updating (git pull --ff-only)..."
+    if ($DryRun) { Step "DRY-RUN: git -C `"$Dest`" pull --ff-only" }
+    else {
+      git -C $Dest pull --ff-only
+      if ($LASTEXITCODE -ne 0) { throw "git pull failed with exit code $LASTEXITCODE" }
+    }
+  } else {
+    Step "Cloning repository..."
+    if ($DryRun) { Step "DRY-RUN: git clone --branch $Branch `"$RepoUrl`" `"$Dest`"" }
+    else {
+      $parent = Split-Path -Parent $Dest
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+      git clone --branch $Branch $RepoUrl $Dest
+      if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code $LASTEXITCODE" }
+    }
   }
 } else {
-  Step "Cloning repository..."
-  if ($DryRun) { Step "DRY-RUN: git clone `"$RepoUrl`" `"$Dest`"" }
-  else {
-    $parent = Split-Path -Parent $Dest
-    New-Item -ItemType Directory -Force -Path $parent | Out-Null
-    git clone $RepoUrl $Dest
-    if ($LASTEXITCODE -ne 0) { throw "git clone failed with exit code $LASTEXITCODE" }
+  # Zip: download archive, expand, overlay onto Dest (no mirror delete:
+  # existing .env, pdf\, results\, xlsx\ and .venv are preserved).
+  if ($DryRun) {
+    Step "DRY-RUN: Invoke-WebRequest $ZipUrl -> <temp>\repo.zip"
+    Step "DRY-RUN: Expand-Archive -> <temp>\extracted"
+    Step "DRY-RUN: robocopy <extracted>\ZagruzkaNakladnyh-$Branch `"$Dest`" /E (no mirror)"
+  } else {
+    $tmpRoot = Join-Path $env:TEMP ("zagruzka_bootstrap_" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $tmpRoot | Out-Null
+    try {
+      $zipFile = Join-Path $tmpRoot "repo.zip"
+      Step "Downloading archive..."
+      Invoke-WebRequest -Uri $ZipUrl -OutFile $zipFile -UseBasicParsing
+      $extractDir = Join-Path $tmpRoot "extracted"
+      Expand-Archive -LiteralPath $zipFile -DestinationPath $extractDir -Force
+      $inner = Get-ChildItem -LiteralPath $extractDir -Directory | Select-Object -First 1
+      if (-not $inner -or -not (Test-Path -LiteralPath (Join-Path $inner.FullName "installer\install.ps1"))) {
+        throw "Downloaded archive does not contain installer\install.ps1"
+      }
+      New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+      Step "Copying files to $Dest (existing .env/pdf/results/xlsx preserved)..."
+      robocopy $inner.FullName $Dest /E /R:2 /W:1 /NFL /NDL /NJH /NJS | Out-Null
+      if ($LASTEXITCODE -gt 7) { throw "robocopy failed with exit code $LASTEXITCODE" }
+    } finally {
+      Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
   }
 }
 
@@ -71,8 +119,8 @@ if ($DryRun) {
   return
 }
 
-if (-not (Test-Path -LiteralPath $installer)) { throw "installer not found after clone: $installer" }
-Step "Running installer from clone..."
+if (-not (Test-Path -LiteralPath $installer)) { throw "installer not found after download/clone: $installer" }
+Step "Running installer..."
 $installerArgs = @("-NoProfile","-ExecutionPolicy","Bypass","-File",$installer,"-Root",$Dest)
 if (-not [string]::IsNullOrWhiteSpace($ProxyUrl)) { $installerArgs += @("-ProxyUrl",$ProxyUrl) }
 if (-not [string]::IsNullOrWhiteSpace($EnvFile)) { $installerArgs += @("-EnvFile",$EnvFile) }
