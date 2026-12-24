@@ -1,6 +1,7 @@
 param(
   [string]$Root = $null,
-  [string]$ProxyUrl = $null
+  [string]$ProxyUrl = $null,
+  [string]$EnvFile = $null
 )
 
 function Read-EnvValue([string]$Path, [string]$Key) {
@@ -43,6 +44,27 @@ if (Test-Path -LiteralPath (Join-Path $SourceRoot "xlsx\zagruzka_nakladnoy")) { 
 elseif (Test-Path -LiteralPath (Join-Path $SourceRoot "1c\zagruzka_nakladnoy.ert")) { $TrustedSource = Join-Path $SourceRoot "1c" }
 if (-not $PipelineSource) { throw "Cannot find pipeline sources (watcher.py) relative to $Pkg" }
 
+# Optional: pick the local .env file now, before the watcher is first started.
+# If the user picks one, it is copied into the installation as-is and the watcher
+# reads it on first start - no manual editing and no task restart afterwards.
+# Cancel = continue with a template .env (fill it in later, then restart the task).
+if ([string]::IsNullOrWhiteSpace($EnvFile)) {
+  Add-Type -AssemblyName System.Windows.Forms
+  $fd = New-Object System.Windows.Forms.OpenFileDialog
+  $fd.Title = "Select .env file (API key, proxy, receiver requisites). Cancel to create an empty template."
+  $fd.Filter = "All files (*.*)|*.*"
+  $fd.FileName = ".env"
+  $fd.InitialDirectory = $PipelineSource
+  if ($fd.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    $EnvFile = $fd.FileName
+    Write-Host "Selected .env file: $EnvFile"
+  } else {
+    Write-Host "No .env file selected - a template will be created; fill it in and restart the watcher task afterwards."
+  }
+} elseif (-not (Test-Path -LiteralPath $EnvFile)) {
+  throw "EnvFile not found: $EnvFile"
+}
+
 $InPlace = ($PipelineSource -eq $Root)
 if ($InPlace) { $Pipeline = $Root } else { $Pipeline = Join-Path $Root "pipeline" }
 $PdfInbox = Join-Path $Root "pdf"
@@ -51,8 +73,9 @@ Write-Host "=== ZagruzkaNakladnoy installer ==="
 Write-Host "Root: $Root"
 Write-Host "Pipeline source: $PipelineSource (in-place: $InPlace)"
 Write-Host "Trusted folder: $Trusted"
-# Proxy resolution: explicit param > PROXY_URL env var > .env next to sources. Empty = direct.
+# Proxy resolution: explicit param > PROXY_URL env var > selected .env > .env next to sources.
 if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { $ProxyUrl = $env:PROXY_URL }
+if ([string]::IsNullOrWhiteSpace($ProxyUrl) -and $EnvFile) { $ProxyUrl = Read-EnvValue $EnvFile "PROXY_URL" }
 if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { $ProxyUrl = Read-EnvValue (Join-Path $PipelineSource ".env") "PROXY_URL" }
 Write-Host "Proxy for OpenRouter: $(if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { '<none, direct>' } else { $ProxyUrl })"
 
@@ -69,12 +92,17 @@ if ($TrustedSource -and ((Join-Path $TrustedSource "zagruzka_nakladnoy.ert") -ne
 }
 Write-Host "Files copied."
 
-# Local config: fill from template only if missing (never overwrite real .env).
+# Local config: an explicitly selected .env wins; otherwise fill from template only if missing.
 $envDest = Join-Path $Pipeline ".env"
 $envExample = Join-Path $PipelineSource ".env.example"
-if ((-not (Test-Path -LiteralPath $envDest)) -and (Test-Path -LiteralPath $envExample)) {
-  Copy-Item -LiteralPath $envExample -Destination $envDest -Force
-  Write-Host ".env created from .env.example (fill in OPENROUTER_API_KEY, RECEIVER_*, PROXY_URL)."
+if ($EnvFile -and ((Resolve-Path -LiteralPath $EnvFile).Path -ne $envDest)) {
+  Copy-Item -LiteralPath $EnvFile -Destination $envDest -Force
+  Write-Host ".env installed from selected file: $EnvFile"
+} elseif (-not (Test-Path -LiteralPath $envDest)) {
+  if (Test-Path -LiteralPath $envExample) {
+    Copy-Item -LiteralPath $envExample -Destination $envDest -Force
+    Write-Host ".env created from .env.example (fill in OPENROUTER_API_KEY, RECEIVER_*, PROXY_URL, then restart the watcher task)."
+  }
 }
 if (-not [string]::IsNullOrWhiteSpace($ProxyUrl)) {
   Set-Content -LiteralPath (Join-Path $Pipeline "proxy.txt") -Value $ProxyUrl -Encoding ASCII
@@ -112,6 +140,13 @@ New-ItemProperty -Path $locKey -Name "Path" -Value $trustedPath -PropertyType St
 New-ItemProperty -Path $locKey -Name "AllowSubfolders" -Value 1 -PropertyType DWord -Force | Out-Null
 New-ItemProperty -Path $locKey -Name "Description" -Value "Invoices for 1C loading" -PropertyType String -Force | Out-Null
 Write-Host "Excel trusted location registered: $trustedPath"
+
+# Remember the trusted xlsx folder for the 1C processing: on open it prefills
+# the batch folder field and starts the folder picker there.
+$regBase = "HKCU:\Software\ZagruzkaNakladnoy"
+New-Item -Path $regBase -Force | Out-Null
+New-ItemProperty -Path $regBase -Name "XlsxDir" -Value $Trusted -PropertyType String -Force | Out-Null
+Write-Host "Default xlsx folder for 1C processing registered: $Trusted"
 
 # Proxy is scoped to watcher via pipeline\proxy.txt / .env only.
 # Do NOT persist HTTPS_PROXY in user environment: it leaks into every

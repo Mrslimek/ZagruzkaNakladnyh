@@ -81,6 +81,16 @@ Get-ChildItem -LiteralPath $base -ErrorAction SilentlyContinue | ForEach-Object 
   }
 }
 
+Write-Host "Removing default xlsx folder registry value for this installation..."
+$regBase = "HKCU:\Software\ZagruzkaNakladnoy"
+if (Test-Path -LiteralPath $regBase) {
+  $xlsxDirVal = (Get-ItemProperty -LiteralPath $regBase -ErrorAction SilentlyContinue).XlsxDir
+  if ($xlsxDirVal -and ($xlsxDirVal.StartsWith($Root))) {
+    Remove-Item -LiteralPath $regBase -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "removed registry XlsxDir ($xlsxDirVal)"
+  }
+}
+
 Write-Host "Clearing proxy variables set by older installer versions (user level)..."
 foreach ($n in @("HTTPS_PROXY","https_proxy","HTTP_PROXY","http_proxy","ALL_PROXY","all_proxy")) {
   [Environment]::SetEnvironmentVariable($n, $null, "User")

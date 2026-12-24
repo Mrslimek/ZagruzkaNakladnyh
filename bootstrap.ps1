@@ -10,6 +10,8 @@
 .PARAMETER ProxyUrl
   OpenRouter proxy override (e.g. tinyproxy on a Mac over Tailscale).
   Default $null: value is read from PROXY_URL in the clone's .env (see .env.example).
+.PARAMETER EnvFile
+  Path to a ready .env file to install. Default $null: installer asks interactively.
 .PARAMETER DryRun
   Print the plan and exit without changing anything.
 #>
@@ -17,6 +19,7 @@ param(
   [string]$RepoUrl = "https://github.com/Mrslimek/ZagruzkaNakladnyh.git",
   [string]$Dest = "C:\1C\ZagruzkaNakladnoy",
   [string]$ProxyUrl = $null,
+  [string]$EnvFile = $null,
   [switch]$DryRun
 )
 $ErrorActionPreference = "Continue"
@@ -62,7 +65,8 @@ if (Test-Path -LiteralPath $gitDir) {
 
 if ($DryRun) {
   $proxyArg = if ([string]::IsNullOrWhiteSpace($ProxyUrl)) { "" } else { " -ProxyUrl `"$ProxyUrl`"" }
-  Step "DRY-RUN: powershell -File `"$installer`" -Root `"$Dest`"$proxyArg"
+  $envArg = if ([string]::IsNullOrWhiteSpace($EnvFile)) { "" } else { " -EnvFile `"$EnvFile`"" }
+  Step "DRY-RUN: powershell -File `"$installer`" -Root `"$Dest`"$proxyArg$envArg"
   Step "Done (dry run)."
   return
 }
@@ -71,6 +75,7 @@ if (-not (Test-Path -LiteralPath $installer)) { throw "installer not found after
 Step "Running installer from clone..."
 $installerArgs = @("-NoProfile","-ExecutionPolicy","Bypass","-File",$installer,"-Root",$Dest)
 if (-not [string]::IsNullOrWhiteSpace($ProxyUrl)) { $installerArgs += @("-ProxyUrl",$ProxyUrl) }
+if (-not [string]::IsNullOrWhiteSpace($EnvFile)) { $installerArgs += @("-EnvFile",$EnvFile) }
 & powershell @installerArgs
 if ($LASTEXITCODE -ne 0) { throw "installer failed with exit code $LASTEXITCODE" }
 Step "Done. PDFs go to: $(Join-Path $Dest 'pdf')"
