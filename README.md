@@ -55,7 +55,7 @@ xlsx уже лежит в доверенной папке, остаётся то
 В PowerShell выполните:
 
 ```powershell
-irm https://raw.githubusercontent.com/viktorr9546/zagruzka-nakladnoy/main/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/Mrslimek/ZagruzkaNakladnyh/fixes/bootstrap.ps1 | iex
 ```
 
 Bootstrap сам поставит git (если нет), склонирует репозиторий
@@ -128,7 +128,7 @@ uv run python json_to_xlsx.py results\1468343.result.json
 
 ```powershell
 git -C C:\1C\ZagruzkaNakladnoy pull
-irm https://raw.githubusercontent.com/viktorr9546/zagruzka-nakladnoy/main/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/Mrslimek/ZagruzkaNakladnyh/fixes/bootstrap.ps1 | iex
 ```
 
 Bootstrap сам сделает `git pull --ff-only`, пересоберёт окружение

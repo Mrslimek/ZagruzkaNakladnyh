@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
   One-command installer (uv-style):
-    irm https://raw.githubusercontent.com/viktorr9546/zagruzka-nakladnoy/main/bootstrap.ps1 | iex
+    irm https://raw.githubusercontent.com/Mrslimek/ZagruzkaNakladnyh/fixes/bootstrap.ps1 | iex
   Clones or updates this repository, then runs installer\install.ps1 in-place.
 .PARAMETER RepoUrl
-  Git repository URL. Default assumes GitHub account "viktorr9546" — adjust if different.
+  Git repository URL. Default assumes GitHub account "Mrslimek" — adjust if different.
 .PARAMETER Dest
   Installation folder (the clone itself). Default: picked interactively? No — default C:\1C\ZagruzkaNakladnoy.
 .PARAMETER ProxyUrl
@@ -14,7 +14,7 @@
   Print the plan and exit without changing anything.
 #>
 param(
-  [string]$RepoUrl = "https://github.com/viktorr9546/zagruzka-nakladnoy.git",
+  [string]$RepoUrl = "https://github.com/Mrslimek/ZagruzkaNakladnyh.git",
   [string]$Dest = "C:\1C\ZagruzkaNakladnoy",
   [string]$ProxyUrl = $null,
   [switch]$DryRun

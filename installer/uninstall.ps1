@@ -1,6 +1,7 @@
 param(
   [string]$Root = $null,
-  [switch]$KeepUv
+  [switch]$KeepUv,
+  [switch]$FromTemp
 )
 $ErrorActionPreference = "Continue"
 
@@ -26,9 +27,11 @@ if ([string]::IsNullOrWhiteSpace($Root)) {
 Write-Host "=== ZagruzkaNakladnoy uninstall ==="
 Write-Host "Installation folder: $Root"
 
-# Safety: never delete a git working copy or an arbitrary folder.
-if (Test-Path -LiteralPath (Join-Path $Root ".git")) {
-  Write-Host "Refusing to delete: $Root looks like a git repository (.git found). Pick the installed folder instead."
+# Safety: never delete the development repository or an arbitrary folder.
+# (An installed clone legitimately has .git, so .git alone is not a refusal reason.)
+$DevRepo = Join-Path $env:USERPROFILE "Documents\zagruzka_nakladnoy"
+if ($Root -eq $DevRepo) {
+  Write-Host "Refusing to delete the development repository: $Root"
   exit 1
 }
 $looksLikeInstall = (Test-Path -LiteralPath (Join-Path $Root "pipeline\watcher.py")) -or
@@ -39,6 +42,20 @@ if ((Test-Path -LiteralPath $Root) -and -not $looksLikeInstall) {
   Write-Host "Refusing to delete: $Root does not look like a ZagruzkaNakladnoy installation (no pipeline\watcher.py)."
   exit 1
 }
+
+# If this script itself lives inside the folder being deleted, re-exec a copy from TEMP:
+# Windows cannot delete a folder containing the running script / current directory.
+$scriptPath = $PSCommandPath
+if (-not $scriptPath) { $scriptPath = $MyInvocation.MyCommand.Path }
+if (-not $FromTemp -and $scriptPath -and $scriptPath.StartsWith($Root)) {
+  $tmpCopy = Join-Path $env:TEMP "zagruzka_uninstall_run.ps1"
+  Copy-Item -LiteralPath $scriptPath -Destination $tmpCopy -Force
+  $reArgs = @("-NoProfile","-ExecutionPolicy","Bypass","-File",$tmpCopy,"-Root",$Root,"-FromTemp")
+  if ($KeepUv) { $reArgs += "-KeepUv" }
+  & powershell @reArgs
+  exit $LASTEXITCODE
+}
+Set-Location -LiteralPath $env:TEMP
 
 Write-Host "Stopping scheduled task..."
 Stop-ScheduledTask -TaskName "ZagruzkaNakladnoyWatcher" -ErrorAction SilentlyContinue
@@ -69,14 +86,32 @@ foreach ($n in @("HTTPS_PROXY","https_proxy","HTTP_PROXY","http_proxy","ALL_PROX
   [Environment]::SetEnvironmentVariable($n, $null, "User")
 }
 
+$removeFailed = $false
 if (Test-Path -LiteralPath $Root) {
-  Remove-Item -LiteralPath $Root -Recurse -Force
-  Write-Host "removed $Root"
+  $deleted = $false
+  for ($try = 1; $try -le 5; $try++) {
+    try {
+      Remove-Item -LiteralPath $Root -Recurse -Force -ErrorAction Stop
+      $deleted = -not (Test-Path -LiteralPath $Root)
+    } catch {
+      $deleted = $false
+    }
+    if ($deleted) { break }
+    Start-Sleep -Seconds 1
+  }
+  if ($deleted) {
+    Write-Host "removed $Root"
+  } else {
+    $removeFailed = $true
+    Write-Host "ERROR: could not delete $Root (some files are in use)."
+    Write-Host "Close PowerShell/Terminal windows, 1C, Excel and Explorer windows opened in this folder, then delete it manually or run uninstall again."
+    Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue | Select-Object -First 10 | ForEach-Object { Write-Host "  remaining: $($_.FullName)" }
+  }
 } else {
   Write-Host "installation folder already absent: $Root"
 }
 $parent = Split-Path -Parent $Root
-if ((Test-Path -LiteralPath $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force)) {
+if ((-not $removeFailed) -and (Test-Path -LiteralPath $parent) -and -not (Get-ChildItem -LiteralPath $parent -Force)) {
   Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue
   Write-Host "removed empty parent $parent"
 }
@@ -93,6 +128,11 @@ if (-not $KeepUv) {
   Write-Host "Keeping uv (-KeepUv)."
 }
 
+if ($removeFailed) {
+  Write-Host "=== DONE WITH ERRORS ==="
+  Write-Host "Task/trusted location/proxy vars removed, but the installation folder above could not be fully deleted."
+  exit 2
+}
 Write-Host "=== DONE ==="
 Write-Host "Removed: watcher task, trusted location, user proxy vars, installation folder$($(if (-not $KeepUv) { ', uv' }))."
 Write-Host "Note: Tailscale and Excel/1C themselves are NOT removed."
